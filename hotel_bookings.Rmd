@@ -1,0 +1,135 @@
+---
+title: "hotel_bookings" 
+author: "Quỳnh Anh"
+date: "2026-06-14"
+output: html_document
+---
+# 1. Nạp thư viện
+```{r}
+library(dplyr)    
+library(tidyr) 
+library(rio)
+```
+
+# 2. Đọc dữ liệu
+```{r}
+raw <- read.csv("hotel_bookings.csv", stringsAsFactors = FALSE)
+View(raw)
+
+# Cấu trúc
+glimpse(raw)
+```
+
+# 3. Chọn biến phân tích
+```{r}
+raw1 <- select(raw, hotel, is_canceled, lead_time, deposit_type, 
+               market_segment, customer_type, is_repeated_guest, 
+               arrival_date_year, arrival_date_month, adr, 
+               stays_in_week_nights, stays_in_weekend_nights, 
+               country, adults, children, babies)
+
+str(raw1)
+```
+
+# 4. Làm sạch dữ liệu
+## 4.1. Kiểm tra NA thực
+```{r}
+# Kiểm tra
+na_count <- colSums(is.na(raw1))
+na_count[na_count > 0]  
+
+# Thay NA bằng 0
+clean <- mutate(raw1, children = replace_na(children, 0))
+anyNA(clean)
+```
+
+## 4.2. Kiểm tra NULL dạng chuỗi
+```{r}
+# Kiểm tra
+null_count <- sapply(clean, function(x) sum(x == "NULL", na.rm = TRUE))
+null_count[null_count > 0]
+
+# Thay NULL bằng Unknown
+clean$country[clean$country == "NULL"] <- "Unknown"
+sapply(clean, function(x) sum(x == "NULL", na.rm = TRUE))
+
+# Kiểm tra chuỗi rỗng 
+sum(clean == "", na.rm = TRUE) ## Đếm toàn bộ
+sapply(clean, function(x) sum(x == "", na.rm = TRUE)) ## Đếm từng cột
+```
+
+## 4.3. Dữ liệu bất hợp lý
+```{r}
+# Đặt phòng với 0 khách (adults + children + babies = 0)
+clean %>%
+  filter(adults + children + babies == 0) %>%
+  nrow()
+
+# Lọc những quan sát có tổng khách > 0
+clean <- clean %>%
+  filter(adults + children + babies > 0) 
+
+nrow(clean)
+```
+
+## 4.4. Kiểm tra biến adr
+```{r}
+# Tổng quan
+summary(clean$adr)
+
+# Loại bỏ adr âm 
+clean <- filter(clean, adr >= 0)
+sum(clean$adr < 0)
+
+# Kiểm tra giá trị đột xuất
+clean %>%
+  arrange(desc(adr)) %>%
+  select(1:16) %>%
+  head(10)
+
+boxplot(clean$adr)
+
+# Xóa dòng adr = 5400
+clean <- clean %>% filter(adr != 5400)
+dim(clean)
+```
+
+# 5. Tạo biến mới
+```{r}
+clean <- clean %>%
+  mutate(
+    ## Tổng số đêm lưu trú 
+    total_nights = stays_in_week_nights + stays_in_weekend_nights,
+    ## Doanh thu ước tính mỗi booking: adr x total_nights, chỉ tính cho booking không hủy
+    revenue = if_else(is_canceled == 0, adr * total_nights, 0),
+    ## Phân tổ thời gian đặt trước
+    lead_group = case_when(
+      lead_time <= 30  ~ "1. 0-30 ngày",
+      lead_time <= 90  ~ "2. 31-90 ngày",
+      lead_time <= 180 ~ "3. 91-180 ngày",
+      TRUE ~ "4. 181+ ngày"),
+    ## Phân tổ khách hàng
+    guest_group = case_when(
+      adults == 1 & children == 0 & babies == 0 ~ "Solo",
+      adults == 2 & children == 0 & babies == 0 ~ "Couple",
+      children > 0 | babies > 0                 ~ "Family",
+      TRUE ~ "Group"),
+    ## Mã hóa tháng thành số thứ tự
+    month_num = match(
+      arrival_date_month,
+      c("January","February","March","April","May","June",
+        "July","August","September","October","November","December")))
+
+clean %>%
+  select(hotel, is_canceled, adr, total_nights, revenue,
+         lead_group, guest_group, month_num) %>%
+  head(10)
+```
+
+# 6. Xuất file
+```{r}
+export(clean, "hotel_bookings_clean.csv")
+```
+
+
+
